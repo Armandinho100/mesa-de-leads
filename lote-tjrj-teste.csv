@@ -1,0 +1,3 @@
+numero_cnj;tribunal;comarca;orgao_julgador;classe;assunto;valor_causa;parte_nome;parte_documento;polo;sigiloso
+0801234-56.2026.8.19.0001;TJRJ;Rio de Janeiro;1a Vara Civel da Capital;Procedimento Comum Civel;Indenizacao por Dano Moral;35000;Carlos Eduardo Ferreira;52998224725;ativo;nao
+0805678-90.2026.8.19.0001;TJRJ;Rio de Janeiro;4a Vara Empresarial da Capital;Execucao de Titulo Extrajudicial;Contratos Bancarios;120000;Construtora Guanabara Ltda;11222333000181;passivo;nao
