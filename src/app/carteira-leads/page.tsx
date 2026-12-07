@@ -1,9 +1,10 @@
 "use client";
 
-
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { createBrowserClient } from "@supabase/ssr";
+import { obterOperadorAtivo } from "@/lib/supabase/validar-acesso";
 
 const supabase = createBrowserClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -131,6 +132,7 @@ function obterTextoMotivo(m: MotivoPerda): string {
 }
 
 export default function CarteiraLeadsPage() {
+  const router = useRouter();
   const [leads, setLeads] = useState<LeadItem[]>([]);
   const [motivosPerda, setMotivosPerda] = useState<MotivoPerda[]>([]);
   const [leadSelecionadoId, setLeadSelecionadoId] = useState<string | null>(
@@ -159,16 +161,9 @@ export default function CarteiraLeadsPage() {
   async function carregarDados() {
     setCarregando(true);
 
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-
-    if (!session) {
-      setFeedback({
-        tipo: "erro",
-        texto:
-          "Sessão não encontrada no navegador. Faça login na aplicação para visualizar a carteira.",
-      });
+    const operador = await obterOperadorAtivo();
+    if (!operador) {
+      router.replace("/login");
       setCarregando(false);
       return;
     }
@@ -410,26 +405,18 @@ export default function CarteiraLeadsPage() {
     setSalvandoInteracao(true);
     setFeedback(null);
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    let autorUsuarioId: string | null = null;
-    if (user?.id) {
-      const { data: usuarioPerfil } = await supabase
-        .from("usuarios")
-        .select("id")
-        .eq("auth_user_id", user.id)
-        .maybeSingle();
-
-      autorUsuarioId = usuarioPerfil?.id ?? null;
+    const operador = await obterOperadorAtivo();
+    if (!operador) {
+      setSalvandoInteracao(false);
+      router.replace("/login");
+      return;
     }
 
     const { error } = await supabase.from("interacoes").insert({
       lead_id: leadSelecionado.id,
       canal: canalInteracao,
       resumo: descricaoInteracao.trim(),
-      autor_id: autorUsuarioId,
+      autor_id: operador.id,
     });
 
     setSalvandoInteracao(false);
