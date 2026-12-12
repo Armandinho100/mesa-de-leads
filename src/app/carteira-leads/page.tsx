@@ -17,7 +17,7 @@ const supabase = createBrowserClient(
 type EtapaFunil =
   | "novo"
   | "contatado"
-  | "em_negociaca"
+  | "em_negociacao"
   | "fechado"
   | "perdido"
   | "nao_contatar";
@@ -74,7 +74,7 @@ const ETAPAS_FUNIL: { value: EtapaFunil; label: string; badgeClass: string }[] =
     badgeClass: "bg-amber-500/15 text-amber-400 border-amber-500/30",
   },
   {
-    value: "em_negociaca",
+    value: "em_negociacao",
     label: "Em Negociação",
     badgeClass: "bg-indigo-500/15 text-indigo-400 border-indigo-500/30",
   },
@@ -165,6 +165,10 @@ export default function CarteiraLeadsPage() {
 
   const temVisaoAmpla = operador
     ? ["gestao", "dpo"].includes(operador.perfil)
+    : false;
+  const podeImportar = operador?.perfil === "gestao";
+  const podeOperarLead = operador
+    ? ["gestao", "consultor"].includes(operador.perfil)
     : false;
 
   async function carregarDados() {
@@ -274,7 +278,7 @@ export default function CarteiraLeadsPage() {
   }, [leadSelecionadoId]);
 
   async function handleAtualizarEtapa(novaEtapa: EtapaFunil) {
-    if (!leadSelecionado) return;
+    if (!leadSelecionado || !podeOperarLead) return;
 
     if (
       leadSelecionado.pessoas?.nao_contatar &&
@@ -320,17 +324,18 @@ export default function CarteiraLeadsPage() {
       )
     );
 
-    const { error } = await supabase
+    const { data: atualizados, error } = await supabase
       .from("leads")
       .update({
         etapa: novaEtapa,
         motivo_perda_id: motivoId,
       })
-      .eq("id", leadSelecionado.id);
+      .eq("id", leadSelecionado.id)
+      .select("id");
 
     setSalvandoEtapa(false);
 
-    if (error) {
+    if (error || !atualizados || atualizados.length === 0) {
       setLeads((prev) =>
         prev.map((item) =>
           item.id === leadSelecionado.id
@@ -344,7 +349,7 @@ export default function CarteiraLeadsPage() {
       );
       setFeedback({
         tipo: "erro",
-        texto: `Não foi possível atualizar a etapa: ${error.message || "verifique as permissões ou o valor da etapa"}`,
+        texto: `Não foi possível atualizar a etapa: ${error?.message || "ação bloqueada por permissão ou regra LGPD"}`,
       });
       return;
     }
@@ -358,7 +363,7 @@ export default function CarteiraLeadsPage() {
   }
 
   async function handleBloquearLGPD() {
-    if (!leadSelecionado || !leadSelecionado.pessoas) return;
+    if (!leadSelecionado || !leadSelecionado.pessoas || !podeOperarLead) return;
 
     const confirmar = window.confirm(
       `Confirmar bloqueio LGPD (Não Contatar) para ${leadSelecionado.pessoas.nome}? Todos os leads deste titular serão bloqueados.`
@@ -370,37 +375,22 @@ export default function CarteiraLeadsPage() {
 
     const pessoaId = leadSelecionado.pessoas.id;
 
-    const { error: pessoaError } = await supabase
+    const { data: atualizadosPessoa, error: pessoaError } = await supabase
       .from("pessoas")
       .update({ nao_contatar: true })
-      .eq("id", pessoaId);
+      .eq("id", pessoaId)
+      .select("id");
 
-    if (pessoaError) {
-      setSalvandoEtapa(false);
+    setSalvandoEtapa(false);
+
+    if (pessoaError || !atualizadosPessoa || atualizadosPessoa.length === 0) {
       setFeedback({
         tipo: "erro",
-        texto: `Erro ao bloquear titular: ${pessoaError.message}`,
+        texto: `Erro ao bloquear titular: ${pessoaError?.message || "nenhum registro atualizado"}`,
       });
       return;
     }
 
-    await supabase
-      .from("leads")
-      .update({ etapa: "nao_contatar", motivo_perda_id: null })
-      .eq("pessoa_id", pessoaId);
-
-    await supabase.from("auditoria").insert({
-      usuario_id: operador?.id ?? null,
-      acao: "BLOQUEIO_LGPD",
-      entidade: "pessoas",
-      entidade_id: pessoaId,
-      detalhes: {
-        nome: leadSelecionado.pessoas.nome,
-        documento: leadSelecionado.pessoas.documento,
-      },
-    });
-
-    setSalvandoEtapa(false);
     setFeedback({
       tipo: "sucesso",
       texto: "Bloqueio LGPD registrado e aplicado em toda a carteira.",
@@ -410,7 +400,7 @@ export default function CarteiraLeadsPage() {
 
   async function handleSalvarInteracao(e: React.FormEvent) {
     e.preventDefault();
-    if (!leadSelecionado) return;
+    if (!leadSelecionado || !podeOperarLead) return;
 
     if (
       leadSelecionado.pessoas?.nao_contatar ||
@@ -528,7 +518,7 @@ export default function CarteiraLeadsPage() {
           </div>
 
           <div className="flex items-center gap-3">
-            {temVisaoAmpla && (
+            {podeImportar && (
               <Link
                 href="/importacoes-pje"
                 className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition"
@@ -728,7 +718,7 @@ export default function CarteiraLeadsPage() {
                   </label>
                   <select
                     value={leadSelecionado.etapa}
-                    disabled={salvandoEtapa}
+                    disabled={salvandoEtapa || !podeOperarLead}
                     onChange={(e) =>
                       handleAtualizarEtapa(e.target.value as EtapaFunil)
                     }
@@ -741,7 +731,7 @@ export default function CarteiraLeadsPage() {
                     ))}
                   </select>
 
-                  {motivosPerda.length > 0 && (
+                  {motivosPerda.length > 0 && podeOperarLead && (
                     <div>
                       <label className="block text-xs text-slate-400 mb-1">
                         Motivo de perda (usado ao marcar como Perdido)
@@ -762,63 +752,67 @@ export default function CarteiraLeadsPage() {
                     </div>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={handleBloquearLGPD}
-                    disabled={
-                      salvandoEtapa ||
-                      Boolean(leadSelecionado.pessoas?.nao_contatar)
-                    }
-                    className="w-full py-2 px-3 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs font-semibold transition disabled:opacity-50"
-                  >
-                    {leadSelecionado.pessoas?.nao_contatar
-                      ? "Titular Bloqueado (Não Contatar • LGPD)"
-                      : "Bloquear Titular (Não Contatar • LGPD)"}
-                  </button>
+                  {podeOperarLead && (
+                    <button
+                      type="button"
+                      onClick={handleBloquearLGPD}
+                      disabled={
+                        salvandoEtapa ||
+                        Boolean(leadSelecionado.pessoas?.nao_contatar)
+                      }
+                      className="w-full py-2 px-3 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs font-semibold transition disabled:opacity-50"
+                    >
+                      {leadSelecionado.pessoas?.nao_contatar
+                        ? "Titular Bloqueado (Não Contatar • LGPD)"
+                        : "Bloquear Titular (Não Contatar • LGPD)"}
+                    </button>
+                  )}
                 </div>
 
                 {/* Registrar Interação */}
-                <form
-                  onSubmit={handleSalvarInteracao}
-                  className="border-t border-slate-800 pt-4 space-y-3"
-                >
-                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    Registrar Interação
-                  </p>
-
-                  <select
-                    value={canalInteracao}
-                    onChange={(e) => setCanalInteracao(e.target.value)}
-                    disabled={Boolean(leadSelecionado.pessoas?.nao_contatar)}
-                    className="w-full rounded-lg bg-[#070B14] border border-slate-700 px-3 py-2 text-sm text-slate-100"
+                {podeOperarLead && (
+                  <form
+                    onSubmit={handleSalvarInteracao}
+                    className="border-t border-slate-800 pt-4 space-y-3"
                   >
-                    {CANAIS_INTERACAO.map((canal) => (
-                      <option key={canal.value} value={canal.value}>
-                        {canal.label}
-                      </option>
-                    ))}
-                  </select>
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      Registrar Interação
+                    </p>
 
-                  <textarea
-                    rows={3}
-                    value={descricaoInteracao}
-                    onChange={(e) => setDescricaoInteracao(e.target.value)}
-                    disabled={Boolean(leadSelecionado.pessoas?.nao_contatar)}
-                    placeholder="Descreva o retorno do contato ou observação..."
-                    className="w-full rounded-lg bg-[#070B14] border border-slate-700 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500 disabled:opacity-50"
-                  />
+                    <select
+                      value={canalInteracao}
+                      onChange={(e) => setCanalInteracao(e.target.value)}
+                      disabled={Boolean(leadSelecionado.pessoas?.nao_contatar)}
+                      className="w-full rounded-lg bg-[#070B14] border border-slate-700 px-3 py-2 text-sm text-slate-100"
+                    >
+                      {CANAIS_INTERACAO.map((canal) => (
+                        <option key={canal.value} value={canal.value}>
+                          {canal.label}
+                        </option>
+                      ))}
+                    </select>
 
-                  <button
-                    type="submit"
-                    disabled={
-                      salvandoInteracao ||
-                      Boolean(leadSelecionado.pessoas?.nao_contatar)
-                    }
-                    className="w-full py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition disabled:opacity-50"
-                  >
-                    {salvandoInteracao ? "Salvando..." : "Salvar Interação"}
-                  </button>
-                </form>
+                    <textarea
+                      rows={3}
+                      value={descricaoInteracao}
+                      onChange={(e) => setDescricaoInteracao(e.target.value)}
+                      disabled={Boolean(leadSelecionado.pessoas?.nao_contatar)}
+                      placeholder="Descreva o retorno do contato ou observação..."
+                      className="w-full rounded-lg bg-[#070B14] border border-slate-700 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500 disabled:opacity-50"
+                    />
+
+                    <button
+                      type="submit"
+                      disabled={
+                        salvandoInteracao ||
+                        Boolean(leadSelecionado.pessoas?.nao_contatar)
+                      }
+                      className="w-full py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition disabled:opacity-50"
+                    >
+                      {salvandoInteracao ? "Salvando..." : "Salvar Interação"}
+                    </button>
+                  </form>
+                )}
 
                 {/* Histórico */}
                 <div className="border-t border-slate-800 pt-4 space-y-2.5">

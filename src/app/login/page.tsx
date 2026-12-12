@@ -1,16 +1,14 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { criarClienteNavegador } from '@/lib/supabase/navegador';
-import type { PerfilUsuario } from '@/lib/pje-importador/tipos-e-validadores';
+import { isPerfilUsuario } from '@/lib/supabase/validar-acesso';
 
-interface RegistroUsuario {
-  id: string;
-  nome: string | null;
-  perfil: PerfilUsuario;
-  ativo: boolean;
-}
+const MENSAGENS_ERRO_QUERY: Record<string, string> = {
+  perfil_inativo: 'Seu acesso está inativo ou sem vínculo válido. Fale com a gestão.',
+  sessao_invalida: 'Sessão encerrada ou inválida. Faça login novamente.',
+};
 
 export default function PaginaLogin() {
   const router = useRouter();
@@ -18,6 +16,14 @@ export default function PaginaLogin() {
   const [senha, setSenha] = useState('');
   const [carregando, setCarregando] = useState(false);
   const [mensagemErro, setMensagemErro] = useState<string | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const codigoErro = params.get('erro');
+    if (codigoErro && MENSAGENS_ERRO_QUERY[codigoErro]) {
+      setMensagemErro(MENSAGENS_ERRO_QUERY[codigoErro]);
+    }
+  }, []);
 
   async function aoEnviarFormulario(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
@@ -37,44 +43,20 @@ export default function PaginaLogin() {
         return;
       }
 
-      const userId = authData.user.id;
-      const emailUsuario = authData.user.email;
-
-      const { data: usuarioPorAuth } = await supabase
+      const { data: perfilUsuario, error: erroPerfil } = await supabase
         .from('usuarios')
         .select('id, nome, perfil, ativo')
-        .eq('auth_user_id', userId)
+        .eq('auth_user_id', authData.user.id)
         .maybeSingle();
 
-      let perfilUsuario: RegistroUsuario | null = usuarioPorAuth as RegistroUsuario | null;
-
-      if (!perfilUsuario) {
-        const { data: usuarioPorId } = await supabase
-          .from('usuarios')
-          .select('id, nome, perfil, ativo')
-          .eq('id', userId)
-          .maybeSingle();
-        perfilUsuario = usuarioPorId as RegistroUsuario | null;
-      }
-
-      if (!perfilUsuario && emailUsuario) {
-        const { data: usuarioPorEmail } = await supabase
-          .from('usuarios')
-          .select('id, nome, perfil, ativo')
-          .eq('email', emailUsuario)
-          .maybeSingle();
-        perfilUsuario = usuarioPorEmail as RegistroUsuario | null;
-      }
-
-      if (!perfilUsuario) {
-        await supabase.auth.signOut();
-        setMensagemErro('Usuário autenticado, mas sem cadastro na tabela de usuários.');
+      if (erroPerfil) {
+        setMensagemErro('Erro temporário ao verificar seu perfil. Tente novamente.');
         return;
       }
 
-      if (!perfilUsuario.ativo) {
+      if (!perfilUsuario || perfilUsuario.ativo !== true || !isPerfilUsuario(perfilUsuario.perfil)) {
         await supabase.auth.signOut();
-        setMensagemErro('Seu acesso está inativo. Fale com a gestão.');
+        setMensagemErro('Seu acesso está inativo ou não possui perfil configurado.');
         return;
       }
 

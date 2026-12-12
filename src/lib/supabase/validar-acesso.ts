@@ -1,11 +1,21 @@
 import { createBrowserClient } from "@supabase/ssr";
+import type { PerfilUsuario } from "@/lib/pje-importador/tipos-e-validadores";
 
 export interface PerfilOperador {
   id: string;
   nome: string | null;
   email: string | null;
-  perfil: "gestao" | "consultor" | "dpo" | string;
+  perfil: PerfilUsuario;
   ativo: boolean;
+}
+
+const PERFIS_VALIDOS: readonly PerfilUsuario[] = ["gestao", "consultor", "dpo"];
+
+export function isPerfilUsuario(valor: unknown): valor is PerfilUsuario {
+  return (
+    typeof valor === "string" &&
+    (PERFIS_VALIDOS as readonly string[]).includes(valor)
+  );
 }
 
 export async function obterOperadorAtivo(): Promise<PerfilOperador | null> {
@@ -23,36 +33,28 @@ export async function obterOperadorAtivo(): Promise<PerfilOperador | null> {
     return null;
   }
 
-  let { data: perfil, error: erroPerfil } = await supabase
+  const { data: perfil, error: erroPerfil } = await supabase
     .from("usuarios")
     .select("id, nome, email, perfil, ativo")
     .eq("auth_user_id", user.id)
     .maybeSingle();
 
-  if (!perfil && !erroPerfil) {
-    const porId = await supabase
-      .from("usuarios")
-      .select("id, nome, email, perfil, ativo")
-      .eq("id", user.id)
-      .maybeSingle();
-    perfil = porId.data;
-    erroPerfil = porId.error;
+  if (erroPerfil) {
+    throw new Error(
+      `Falha ao consultar perfil do operador: ${erroPerfil.message}`
+    );
   }
 
-  if (!perfil && !erroPerfil && user.email) {
-    const porEmail = await supabase
-      .from("usuarios")
-      .select("id, nome, email, perfil, ativo")
-      .eq("email", user.email)
-      .maybeSingle();
-    perfil = porEmail.data;
-    erroPerfil = porEmail.error;
-  }
-
-  if (erroPerfil || !perfil || perfil.ativo === false) {
+  if (!perfil || perfil.ativo !== true || !isPerfilUsuario(perfil.perfil)) {
     await supabase.auth.signOut();
     return null;
   }
 
-  return perfil as PerfilOperador;
+  return {
+    id: String(perfil.id),
+    nome: perfil.nome ?? null,
+    email: perfil.email ?? null,
+    perfil: perfil.perfil,
+    ativo: true,
+  };
 }

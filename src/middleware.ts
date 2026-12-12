@@ -1,10 +1,30 @@
-import { createServerClient } from '@supabase/ssr'
-import { NextResponse, type NextRequest } from 'next/server'
+import { createServerClient } from "@supabase/ssr";
+import { NextResponse, type NextRequest } from "next/server";
+
+function redirecionarComCookies(
+  request: NextRequest,
+  supabaseResponse: NextResponse,
+  pathname: string,
+  erroQuery?: string
+) {
+  const url = request.nextUrl.clone();
+  url.pathname = pathname;
+  url.search = "";
+  if (erroQuery) {
+    url.searchParams.set("erro", erroQuery);
+  }
+
+  const redirectResponse = NextResponse.redirect(url);
+  supabaseResponse.cookies.getAll().forEach((cookie) => {
+    redirectResponse.cookies.set(cookie.name, cookie.value, cookie);
+  });
+  return redirectResponse;
+}
 
 export async function middleware(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
     request,
-  })
+  });
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -12,70 +32,71 @@ export async function middleware(request: NextRequest) {
     {
       cookies: {
         getAll() {
-          return request.cookies.getAll()
+          return request.cookies.getAll();
         },
         setAll(cookiesToSet) {
           cookiesToSet.forEach(({ name, value }) =>
             request.cookies.set(name, value)
-          )
+          );
           supabaseResponse = NextResponse.next({
             request,
-          })
+          });
           cookiesToSet.forEach(({ name, value, options }) =>
             supabaseResponse.cookies.set(name, value, options)
-          )
+          );
         },
       },
     }
-  )
+  );
 
-  // Valida o JWT diretamente no servidor do Supabase (mais seguro que getSession)
   const {
     data: { user },
-  } = await supabase.auth.getUser()
+  } = await supabase.auth.getUser();
 
-  const rotaAtual = request.nextUrl.pathname
-  const ehRotaLogin = rotaAtual.startsWith('/login')
+  const rotaAtual = request.nextUrl.pathname;
+  const ehRotaLogin = rotaAtual.startsWith("/login");
 
-  // 1. Se não estiver autenticado e tentar aceder a qualquer rota protegida -> vai para /login
-  if (!user && !ehRotaLogin) {
-    const url = request.nextUrl.clone()
-    url.pathname = '/login'
-    return NextResponse.redirect(url)
-  }
-
-  // 2. Se estiver autenticado, valida se o perfil está ativo em public.usuarios
-  if (user && !ehRotaLogin) {
-    const { data: perfil } = await supabase
-      .from('usuarios')
-      .select('id, ativo')
-      .eq('auth_user_id', user.id)
-      .maybeSingle()
-
-    if (!perfil || perfil.ativo === false) {
-      await supabase.auth.signOut()
-      const url = request.nextUrl.clone()
-      url.pathname = '/login'
-      url.searchParams.set('erro', 'perfil_inativo')
-      return NextResponse.redirect(url)
+  if (!user) {
+    if (ehRotaLogin) {
+      return supabaseResponse;
     }
+    return redirecionarComCookies(request, supabaseResponse, "/login");
   }
 
-  // 3. Se já estiver logado e ativo e tentar abrir /login -> redireciona para /carteira-leads
-  if (user && ehRotaLogin) {
-    const url = request.nextUrl.clone()
-    url.pathname = '/carteira-leads'
-    return NextResponse.redirect(url)
+  const { data: perfil, error: erroConsulta } = await supabase
+    .from("usuarios")
+    .select("id, perfil, ativo")
+    .eq("auth_user_id", user.id)
+    .maybeSingle();
+
+  if (erroConsulta) {
+    return supabaseResponse;
   }
 
-  return supabaseResponse
+  if (!perfil || perfil.ativo !== true) {
+    await supabase.auth.signOut();
+    if (ehRotaLogin) {
+      return supabaseResponse;
+    }
+    return redirecionarComCookies(
+      request,
+      supabaseResponse,
+      "/login",
+      "perfil_inativo"
+    );
+  }
+
+  if (ehRotaLogin || rotaAtual === "/") {
+    const destino =
+      perfil.perfil === "gestao" ? "/importacoes-pje" : "/carteira-leads";
+    return redirecionarComCookies(request, supabaseResponse, destino);
+  }
+
+  return supabaseResponse;
 }
 
 export const config = {
   matcher: [
-    /*
-     * Aplica o middleware a todas as rotas, exceto ficheiros estáticos e imagens
-     */
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
-}
+};
