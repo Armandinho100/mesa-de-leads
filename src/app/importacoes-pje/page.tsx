@@ -99,10 +99,10 @@ export default function PaginaImportacoesPje() {
       const { data: registroUsuario } = await supabase
         .from('usuarios')
         .select('id, nome, perfil, ativo')
-        .or(`auth_user_id.eq.${user.id},id.eq.${user.id}`)
+        .eq('auth_user_id', user.id)
         .maybeSingle();
 
-      if (!registroUsuario || !registroUsuario.ativo) {
+      if (!registroUsuario || registroUsuario.ativo !== true) {
         await supabase.auth.signOut();
         router.replace('/login');
         return;
@@ -221,7 +221,6 @@ export default function PaginaImportacoesPje() {
         previa,
         arquivoNome,
         sistemaOrigem,
-        usuarioGestaoId: usuario.id,
         consultoresAtivosIds,
       });
 
