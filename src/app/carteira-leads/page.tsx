@@ -4,7 +4,10 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createBrowserClient } from "@supabase/ssr";
-import { obterOperadorAtivo } from "@/lib/supabase/validar-acesso";
+import {
+  obterOperadorAtivo,
+  type PerfilOperador,
+} from "@/lib/supabase/validar-acesso";
 
 const supabase = createBrowserClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -30,6 +33,7 @@ interface MotivoPerda {
 
 interface LeadItem {
   id: string;
+  consultor_id: string | null;
   etapa: EtapaFunil;
   motivo_perda_id: string | null;
   pessoas: {
@@ -133,6 +137,7 @@ function obterTextoMotivo(m: MotivoPerda): string {
 
 export default function CarteiraLeadsPage() {
   const router = useRouter();
+  const [operador, setOperador] = useState<PerfilOperador | null>(null);
   const [leads, setLeads] = useState<LeadItem[]>([]);
   const [motivosPerda, setMotivosPerda] = useState<MotivoPerda[]>([]);
   const [leadSelecionadoId, setLeadSelecionadoId] = useState<string | null>(
@@ -158,42 +163,57 @@ export default function CarteiraLeadsPage() {
   const leadSelecionado =
     leads.find((l) => l.id === leadSelecionadoId) || null;
 
+  const temVisaoAmpla = operador
+    ? ["gestao", "dpo"].includes(operador.perfil)
+    : false;
+
   async function carregarDados() {
     setCarregando(true);
 
-    const operador = await obterOperadorAtivo();
-    if (!operador) {
+    const operadorAtivo = await obterOperadorAtivo();
+    if (!operadorAtivo) {
       router.replace("/login");
       setCarregando(false);
       return;
     }
 
-    const [leadsRes, motivosRes] = await Promise.all([
-      supabase
-        .from("leads")
-        .select(
-          `
-          id,
-          etapa,
-          motivo_perda_id,
-          pessoas (
-            id,
-            nome,
-            documento,
-            nao_contatar
-          ),
-          processos (
-            id,
-            numero_cnj,
-            tribunal,
-            comarca,
-            classe,
-            assunto,
-            valor_causa
-          )
+    setOperador(operadorAtivo);
+
+    const isGestaoOuDpo = ["gestao", "dpo"].includes(operadorAtivo.perfil);
+
+    let consultaLeads = supabase
+      .from("leads")
+      .select(
         `
+        id,
+        consultor_id,
+        etapa,
+        motivo_perda_id,
+        pessoas (
+          id,
+          nome,
+          documento,
+          nao_contatar
+        ),
+        processos (
+          id,
+          numero_cnj,
+          tribunal,
+          comarca,
+          classe,
+          assunto,
+          valor_causa
         )
-        .order("id", { ascending: false }),
+      `
+      )
+      .order("id", { ascending: false });
+
+    if (!isGestaoOuDpo) {
+      consultaLeads = consultaLeads.eq("consultor_id", operadorAtivo.id);
+    }
+
+    const [leadsRes, motivosRes] = await Promise.all([
+      consultaLeads,
       supabase.from("motivos_perda").select("*"),
     ]);
 
@@ -205,8 +225,13 @@ export default function CarteiraLeadsPage() {
     } else {
       const lista = (leadsRes.data as unknown as LeadItem[]) || [];
       setLeads(lista);
-      if (lista.length > 0 && !leadSelecionadoId) {
-        setLeadSelecionadoId(lista[0].id);
+      if (lista.length > 0) {
+        const aindaExiste = lista.some((l) => l.id === leadSelecionadoId);
+        if (!leadSelecionadoId || !aindaExiste) {
+          setLeadSelecionadoId(lista[0].id);
+        }
+      } else {
+        setLeadSelecionadoId(null);
       }
     }
 
@@ -365,10 +390,14 @@ export default function CarteiraLeadsPage() {
       .eq("pessoa_id", pessoaId);
 
     await supabase.from("auditoria").insert({
+      usuario_id: operador?.id ?? null,
       acao: "BLOQUEIO_LGPD",
-      tabela: "pessoas",
-      registro_id: pessoaId,
-      detalhes: `Bloqueio LGPD aplicado para ${leadSelecionado.pessoas.nome} (${leadSelecionado.pessoas.documento})`,
+      entidade: "pessoas",
+      entidade_id: pessoaId,
+      detalhes: {
+        nome: leadSelecionado.pessoas.nome,
+        documento: leadSelecionado.pessoas.documento,
+      },
     });
 
     setSalvandoEtapa(false);
@@ -405,8 +434,8 @@ export default function CarteiraLeadsPage() {
     setSalvandoInteracao(true);
     setFeedback(null);
 
-    const operador = await obterOperadorAtivo();
-    if (!operador) {
+    const operadorAtual = await obterOperadorAtivo();
+    if (!operadorAtual) {
       setSalvandoInteracao(false);
       router.replace("/login");
       return;
@@ -416,7 +445,7 @@ export default function CarteiraLeadsPage() {
       lead_id: leadSelecionado.id,
       canal: canalInteracao,
       resumo: descricaoInteracao.trim(),
-      autor_id: operador.id,
+      autor_id: operadorAtual.id,
     });
 
     setSalvandoInteracao(false);
@@ -435,6 +464,11 @@ export default function CarteiraLeadsPage() {
       texto: "Interação registrada no histórico do lead.",
     });
     await carregarInteracoes(leadSelecionado.id);
+  }
+
+  async function handleSair() {
+    await supabase.auth.signOut();
+    router.replace("/login");
   }
 
   const leadsFiltrados = leads.filter((lead) => {
@@ -483,15 +517,32 @@ export default function CarteiraLeadsPage() {
             <p className="text-sm text-slate-400 mt-1">
               Gerencie etapas do funil, histórico de contatos e restrições LGPD.
             </p>
+            {operador && (
+              <p className="text-xs text-amber-300/90 mt-1.5">
+                {operador.nome || operador.email} ({operador.perfil}) •{" "}
+                {temVisaoAmpla
+                  ? "Visão geral da operação"
+                  : "Carteira exclusiva do consultor"}
+              </p>
+            )}
           </div>
 
           <div className="flex items-center gap-3">
-            <Link
-              href="/importacoes-pje"
-              className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition"
+            {temVisaoAmpla && (
+              <Link
+                href="/importacoes-pje"
+                className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition"
+              >
+                + Nova Importação PJe
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={handleSair}
+              className="px-3.5 py-2 rounded-lg border border-slate-700 text-slate-300 hover:bg-slate-800 text-xs font-medium transition"
             >
-              + Nova Importação PJe
-            </Link>
+              Sair
+            </button>
           </div>
         </div>
 

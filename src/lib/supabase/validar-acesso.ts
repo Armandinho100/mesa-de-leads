@@ -2,9 +2,9 @@ import { createBrowserClient } from "@supabase/ssr";
 
 export interface PerfilOperador {
   id: string;
-  nome: string;
-  email: string;
-  perfil: string;
+  nome: string | null;
+  email: string | null;
+  perfil: "gestao" | "consultor" | "dpo" | string;
   ativo: boolean;
 }
 
@@ -23,11 +23,31 @@ export async function obterOperadorAtivo(): Promise<PerfilOperador | null> {
     return null;
   }
 
-  const { data: perfil, error: erroPerfil } = await supabase
+  let { data: perfil, error: erroPerfil } = await supabase
     .from("usuarios")
     .select("id, nome, email, perfil, ativo")
     .eq("auth_user_id", user.id)
     .maybeSingle();
+
+  if (!perfil && !erroPerfil) {
+    const porId = await supabase
+      .from("usuarios")
+      .select("id, nome, email, perfil, ativo")
+      .eq("id", user.id)
+      .maybeSingle();
+    perfil = porId.data;
+    erroPerfil = porId.error;
+  }
+
+  if (!perfil && !erroPerfil && user.email) {
+    const porEmail = await supabase
+      .from("usuarios")
+      .select("id, nome, email, perfil, ativo")
+      .eq("email", user.email)
+      .maybeSingle();
+    perfil = porEmail.data;
+    erroPerfil = porEmail.error;
+  }
 
   if (erroPerfil || !perfil || perfil.ativo === false) {
     await supabase.auth.signOut();

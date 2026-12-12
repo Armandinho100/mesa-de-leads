@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ChangeEvent } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { criarClienteNavegador } from '@/lib/supabase/navegador';
 import { lerPlanilhaPje, type ArquivoPlanilhaLido } from '@/lib/pje-importador/leitor-planilhas-pje';
@@ -107,7 +108,7 @@ export default function PaginaImportacoesPje() {
         return;
       }
 
-      if (registroUsuario.perfil !== 'gestao') {
+      if (!['gestao', 'dpo'].includes(registroUsuario.perfil)) {
         router.replace('/carteira-leads');
         return;
       }
@@ -160,7 +161,9 @@ export default function PaginaImportacoesPje() {
     if (!planilhaLida) return;
 
     if (!mapeamento.numeroCnj || !mapeamento.nomePessoa || !mapeamento.documento) {
-      setErro('Mapeie os 3 campos obrigatórios (Número CNJ, Nome da Parte e CPF/CNPJ) antes de analisar.');
+      setErro(
+        'Mapeie os 3 campos obrigatórios (Número CNJ, Nome da Parte e CPF/CNPJ) antes de analisar.'
+      );
       return;
     }
 
@@ -250,17 +253,23 @@ export default function PaginaImportacoesPje() {
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100">
       <header className="border-b border-slate-800 bg-slate-900/80 px-6 py-4">
-        <div className="mx-auto flex max-w-6xl items-center justify-between">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
           <div>
             <span className="text-xs font-medium uppercase tracking-wider text-amber-400">
-              CRM Jurídico • Gestão
+              CRM Jurídico • {usuario?.perfil === 'dpo' ? 'DPO / Conformidade' : 'Gestão'}
             </span>
             <h1 className="text-xl font-semibold text-white">Importação de Lotes PJe</h1>
           </div>
 
-          <div className="flex items-center gap-4">
-            <span className="text-sm text-slate-400">
-              {usuario?.nome ?? 'Gestão'}
+          <div className="flex items-center gap-3">
+            <Link
+              href="/carteira-leads"
+              className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/20"
+            >
+              Ver Carteira de Leads
+            </Link>
+            <span className="hidden sm:inline text-sm text-slate-400">
+              {usuario?.nome ?? 'Operador'}
             </span>
             <button
               type="button"
@@ -281,11 +290,19 @@ export default function PaginaImportacoesPje() {
         )}
 
         {resumoGravacao && (
-          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-5 text-sm text-emerald-200">
-            <p className="font-semibold text-emerald-300">
-              Importação concluída com sucesso!
-            </p>
-            <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-5 text-sm text-emerald-200 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-semibold text-emerald-300">
+                Importação concluída com sucesso!
+              </p>
+              <Link
+                href="/carteira-leads"
+                className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+              >
+                Abrir Leads na Carteira →
+              </Link>
+            </div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
               <div>Processos criados: <strong>{resumoGravacao.processosCriados}</strong></div>
               <div>Leads gerados: <strong>{resumoGravacao.leadsCriados}</strong></div>
               <div>Bloqueados LGPD: <strong>{resumoGravacao.leadsBloqueadosLgpd}</strong></div>
@@ -299,7 +316,7 @@ export default function PaginaImportacoesPje() {
         <section className="rounded-xl border border-slate-800 bg-slate-900 p-6">
           <h2 className="text-base font-semibold text-white">1. Selecionar planilha do PJe</h2>
           <p className="mt-1 text-sm text-slate-400">
-            Envie arquivos exported em formato <strong>.CSV</strong>, <strong>.XLS</strong> ou <strong>.XLSX</strong>.
+            Envie arquivos exportados em formato <strong>.CSV</strong>, <strong>.XLS</strong> ou <strong>.XLSX</strong>.
           </p>
 
           <div className="mt-4 grid gap-4 sm:grid-cols-3">
